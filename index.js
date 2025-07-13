@@ -2,49 +2,103 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const { connectDB, client } = require("./config/db");
+const admin = require("firebase-admin");
+
+const verifyFBToken = require("./middleware/verifyFBToken");
+const verifyAdmin = require("./middleware/verifyAdmin");
 
 dotenv.config();
 const app = express();
 const port = process.env.PORT || 5000;
 
-// Connect MongoDB collections
+// 🔌 Connect MongoDB collections
 const apartmentCollection = client.db("UrbanVilla").collection("apartments");
 const agreementCollection = client.db("UrbanVilla").collection("agreements");
-const usersCollection = client.db("UrbanVilla").collection("users"); // ✅ Fix added
+const usersCollection = client.db("UrbanVilla").collection("users");
+const announcementCollection = client
+  .db("UrbanVilla")
+  .collection("announcements");
 
-// Middlewares
+// 🛡️ Middleware
 app.use(cors());
 app.use(express.json());
 
-// Root route
+const serviceAccount = require("./firebase-admin-key.json");
+const { ObjectId } = require("mongodb");
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
+
+// ✅ Root route
 app.get("/", (req, res) => {
   res.send("Server is running");
 });
 
-// ✅ POST: Save user (Only if not exists)
-app.post("/users", async (req, res) => {
-  try {
-    const { email } = req.body;
+// ✅ PUT: Upsert user (preserve role if already exists)
+app.put("/users/:email", async (req, res) => {
+  const email = req.params.email;
+  const incomingUser = req.body;
 
-    if (!email) {
-      return res.status(400).send({ message: "Email is required" });
-    }
+  const existingUser = await usersCollection.findOne({ email });
 
-    const userExists = await usersCollection.findOne({ email });
-
-    if (userExists) {
-      return res.status(200).send({
-        message: "User already exists",
-        inserted: false,
-      });
-    }
-
-    const result = await usersCollection.insertOne(req.body);
-    res.send(result);
-  } catch (error) {
-    console.error("User insert error:", error);
-    res.status(500).send({ message: "Server error" });
+  let updateDoc;
+  if (existingUser) {
+    // Keep previous role
+    updateDoc = {
+      $set: {
+        name: incomingUser.name,
+        photoURL: incomingUser.photoURL,
+      },
+    };
+  } else {
+    // Set default role to user
+    updateDoc = {
+      $set: {
+        ...incomingUser,
+        role: "user",
+      },
+    };
   }
+
+  const options = { upsert: true };
+  const result = await usersCollection.updateOne({ email }, updateDoc, options);
+  res.send(result);
+});
+
+// ✅ GET: Get user's role
+app.get("/users/role/:email", async (req, res) => {
+  const email = req.params.email;
+  const user = await usersCollection.findOne({ email });
+
+  if (!user) {
+    return res.status(404).send({ role: null });
+  }
+
+  res.send({ role: user.role });
+});
+
+// ✅ PATCH: Set user role (admin only)
+app.patch(
+  "/users/role/:email",
+  verifyFBToken,
+  verifyAdmin,
+  async (req, res) => {
+    const targetEmail = req.params.email;
+    const { role } = req.body;
+
+    const result = await usersCollection.updateOne(
+      { email: targetEmail },
+      { $set: { role } }
+    );
+
+    res.send(result);
+  }
+);
+
+// ✅ GET: All users
+app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
+  const users = await usersCollection.find().toArray();
+  res.send(users);
 });
 
 // ✅ GET: All apartments with pagination
@@ -66,7 +120,7 @@ app.get("/apartments", async (req, res) => {
   });
 });
 
-// ✅ GET: Search by rent range
+// ✅ GET: Search apartments by rent
 app.get("/apartments/search", async (req, res) => {
   const min = parseInt(req.query.min);
   const max = parseInt(req.query.max);
@@ -89,11 +143,11 @@ app.get("/apartments/search", async (req, res) => {
   });
 });
 
-// ✅ POST: New agreement
-app.post("/agreements", async (req, res) => {
+// ✅ POST: Create agreement (only if not already applied)
+app.post("/agreements", verifyFBToken, async (req, res) => {
   const agreement = req.body;
+  agreement.userEmail = req.decoded.email;
 
-  // Check if user already made agreement
   const existing = await agreementCollection.findOne({
     userEmail: agreement.userEmail,
   });
@@ -108,8 +162,117 @@ app.post("/agreements", async (req, res) => {
   res.send(result);
 });
 
-// ✅ Start server
+// ✅ POST: Add announcement
+app.post("/announcements", verifyFBToken, verifyAdmin, async (req, res) => {
+  const { title, description } = req.body;
+  const createdAt = new Date();
+  const result = await announcementCollection.insertOne({ title, description, createdAt });
+  res.send(result);
+});
+
+// ✅ GET: All announcements
+app.get("/announcements", async (req, res) => {
+  const result = await announcementCollection.find().sort({ createdAt: -1 }).toArray();
+  res.send(result);
+});
+
+// ✅ POST: Add new coupon
+app.post("/coupons", async (req, res) => {
+  const coupon = req.body;
+  const result = await client
+    .db("UrbanVilla")
+    .collection("coupons")
+    .insertOne(coupon);
+  res.send({ insertedId: result.insertedId, newCoupon: coupon });
+});
+
+// ✅ GET: All coupons
+app.get("/coupons", async (req, res) => {
+  const coupons = await client
+    .db("UrbanVilla")
+    .collection("coupons")
+    .find()
+    .sort({ _id: -1 })
+    .toArray();
+  res.send(coupons);
+});
+// ✅ GET: All pending agreements
+app.get("/agreements/pending", async (req, res) => {
+  const pending = await agreementCollection.find({ status: "pending" }).toArray();
+  res.send(pending);
+});
+
+// ✅ PATCH: Accept agreement and promote to member
+app.patch("/agreements/accept/:id", verifyFBToken, verifyAdmin, async (req, res) => {
+  const id = req.params.id;
+  const { userEmail, userName } = req.body;
+
+  // 1. Update agreement status
+  const agreementResult = await agreementCollection.updateOne(
+    { _id: new ObjectId(id) },
+    {
+      $set: {
+        status: "checked",
+        updatedAt: new Date(), 
+      },
+    }
+  );
+
+  // 2. Promote to member
+  const userResult = await usersCollection.updateOne(
+    { email: userEmail },
+    { $set: { role: "member" } }
+  );
+
+  // 3. Add announcement with proper field names
+  const announcementText = `🎉 Welcome ${userName} to the UrbanVilla community as our newest member!`;
+  const announcementDoc = {
+    title: "New Member Joined",
+    description: announcementText,
+    createdAt: new Date(), // use this consistently
+  };
+
+  const announcementResult = await announcementCollection.insertOne(
+    announcementDoc
+  );
+
+  res.send({ agreementResult, userResult, announcementResult });
+});
+
+
+
+// ✅ PATCH: Reject agreement
+app.patch("/agreements/reject/:id", async (req, res) => {
+  const id = req.params.id;
+
+  // 1. Change agreement status only
+  const result = await agreementCollection.updateOne(
+    { _id: new ObjectId(id) },
+    { $set: { status: "checked" } }
+  );
+
+  res.send(result);
+});
+
+// ✅ GET: Get user's agreement info
+app.get("/agreements/user/:email", verifyFBToken, async (req, res) => {
+  const email = req.params.email;
+
+  const agreement = await agreementCollection.findOne({
+    userEmail: email,
+    status: "checked", // Only approved
+  });
+
+  if (!agreement) {
+    return res.status(404).send({ message: "No approved agreement found." });
+  }
+
+  res.send(agreement);
+});
+
+
+// ✅ Start Server
 app.listen(port, async () => {
-  await connectDB(); // Ensure Mongo connected before server starts
+  await connectDB();
   console.log(`🚀 Server running at http://localhost:${port}`);
 });
