@@ -3,7 +3,7 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const { connectDB, client } = require("./config/db");
 const admin = require("firebase-admin");
-
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const verifyFBToken = require("./middleware/verifyFBToken");
 const verifyAdmin = require("./middleware/verifyAdmin");
 
@@ -260,7 +260,7 @@ app.get("/agreements/user/:email", verifyFBToken, async (req, res) => {
 
   const agreement = await agreementCollection.findOne({
     userEmail: email,
-    status: "checked", // Only approved
+    status: "checked", 
   });
 
   if (!agreement) {
@@ -268,6 +268,48 @@ app.get("/agreements/user/:email", verifyFBToken, async (req, res) => {
   }
 
   res.send(agreement);
+});
+// ✅ POST: Create Payment Intent
+app.post("/create-payment-intent", async (req, res) => {
+  const { rent } = req.body;
+
+  const amount = parseInt(rent * 100); 
+
+  try {
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount,
+      currency: "usd",
+      payment_method_types: ["card"],
+    });
+
+    res.send({
+      clientSecret: paymentIntent.client_secret,
+    });
+  } catch (err) {
+    res.status(500).send({ error: err.message });
+  }
+});
+app.post("/payments", verifyFBToken, async (req, res) => {
+  const paymentData = req.body;
+  const result = await client
+    .db("UrbanVilla")
+    .collection("payments")
+    .insertOne(paymentData);
+
+  res.send(result);
+});
+// ✅ GET: User's payment history
+app.get("/payments", verifyFBToken, async (req, res) => {
+  const email = req.query.email;
+
+  const payments = await client
+    .db("UrbanVilla")
+    .collection("payments")
+    .find({ userEmail: email })
+    .sort({ date: -1 })
+    .toArray();
+
+  res.send(payments);
 });
 
 
