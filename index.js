@@ -334,7 +334,7 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
           description: `Due to non-payment for 3 consecutive months, ${
             member.name || member.email
           }'s membership has been downgraded.`,
-          date: currentDate,
+          createdAt: new Date(),
         });
 
         announcementsMade++;
