@@ -312,7 +312,7 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
 
   const members = await usersCollection.find({ role: "member" }).toArray();
   let updatedCount = 0;
-  let announcementsMade = 0;
+  let announcements = [];
 
   for (const member of members) {
     const hasPaid = await paymentsCollection.findOne({
@@ -328,16 +328,19 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
         updateDoc.$set.role = "user";
         updateDoc.$set.noticeCount = 0;
 
-        // ✅ Create announcement
-        await announcementCollection.insertOne({
+        // ✅ Announcement
+        const announcement = {
           title: "Membership Downgraded",
           description: `Due to non-payment for 3 consecutive months, ${
             member.name || member.email
           }'s membership has been downgraded.`,
-          createdAt: new Date(),
-        });
+          createdAt: currentDate,
+        };
+        await announcementCollection.insertOne(announcement);
+        announcements.push(announcement);
 
-        announcementsMade++;
+        // ✅ Delete agreement
+        await agreementCollection.deleteOne({ userEmail: member.email });
       }
 
       await usersCollection.updateOne({ email: member.email }, updateDoc);
@@ -346,9 +349,11 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
   }
 
   res.send({
-    message: `${updatedCount} members checked. ${announcementsMade} announcements made.`,
+    message: `${updatedCount} members checked and updated.`,
+    announcements,
   });
 });
+
 
 
 
