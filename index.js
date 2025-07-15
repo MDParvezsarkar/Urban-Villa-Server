@@ -13,7 +13,10 @@ const app = express();
 const port = process.env.PORT || 5000;
 
 // 🔐 Firebase Admin SDK Init
-const serviceAccount = require("./firebase-admin-key.json");
+const decodedKey = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8"
+);
+const serviceAccount = JSON.parse(decodedKey);
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
 });
@@ -184,14 +187,15 @@ app.patch("/agreements/reject/:id", async (req, res) => {
 });
 
 // ✅ GET: Approved Agreement by User
-app.get("/agreements/user/:email", verifyFBToken, async (req, res) => {
-  const agreement = await agreementCollection.findOne({
-    userEmail: req.params.email,
-    status: "checked",
-  });
+app.get("/agreements/user/:email", async (req, res) => {
+  const email = req.params.email;
+  const agreement = await agreementCollection.findOne({ userEmail: email });
 
-  if (!agreement)
-    return res.status(404).send({ message: "No agreement found." });
+  if (!agreement) {
+    
+    return res.status(200).send(null); 
+  }
+
   res.send(agreement);
 });
 // ✅ GET: All booked apartments (agreements with status "checked")
