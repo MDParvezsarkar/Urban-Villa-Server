@@ -308,11 +308,11 @@ app.get("/admin-stats", verifyFBToken, verifyAdmin, async (req, res) => {
 // ✅ SEND RENT NOTICES
 app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
   const currentMonth = new Date().toLocaleString("default", { month: "long" });
-  const currentDate = new Date().toISOString().split("T")[0];
+  
 
   const members = await usersCollection.find({ role: "member" }).toArray();
   let updatedCount = 0;
-  let announcements = [];
+  let announcementsMade = 0;
 
   for (const member of members) {
     const hasPaid = await paymentsCollection.findOne({
@@ -328,16 +328,15 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
         updateDoc.$set.role = "user";
         updateDoc.$set.noticeCount = 0;
 
-        // ✅ Announcement
-        const announcement = {
+        // ✅ Insert announcement
+        await announcementCollection.insertOne({
           title: "Membership Downgraded",
           description: `Due to non-payment for 3 consecutive months, ${
             member.name || member.email
           }'s membership has been downgraded.`,
-          createdAt: currentDate,
-        };
-        await announcementCollection.insertOne(announcement);
-        announcements.push(announcement);
+          createdAt: new Date(),
+        });
+        announcementsMade++;
 
         // ✅ Delete agreement
         await agreementCollection.deleteOne({ userEmail: member.email });
@@ -349,10 +348,10 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
   }
 
   res.send({
-    message: `${updatedCount} members checked and updated.`,
-    announcements,
+    message: `${updatedCount} members checked. ${announcementsMade} announcements made.`,
   });
 });
+
 
 
 
