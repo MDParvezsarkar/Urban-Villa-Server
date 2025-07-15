@@ -177,14 +177,26 @@ app.patch(
   }
 );
 
-// ✅ PATCH: Reject Agreement
+// ✅ PATCH: Reject Agreement & Delete it
 app.patch("/agreements/reject/:id", async (req, res) => {
-  const result = await agreementCollection.updateOne(
-    { _id: new ObjectId(req.params.id) },
-    { $set: { status: "checked" } }
-  );
-  res.send(result);
+  const id = req.params.id;
+
+  try {
+    // Step 1: Delete the agreement
+    const deleteResult = await agreementCollection.deleteOne({ _id: new ObjectId(id) });
+
+    // Optional: You can check if it was found and deleted
+    if (deleteResult.deletedCount === 0) {
+      return res.status(404).send({ message: "Agreement not found to delete." });
+    }
+
+    res.send({ message: "Agreement rejected and deleted successfully." });
+  } catch (error) {
+    console.error("❌ Error deleting agreement:", error);
+    res.status(500).send({ message: "Internal server error" });
+  }
 });
+
 
 // ✅ GET: Approved Agreement by User
 app.get("/agreements/user/:email", async (req, res) => {
