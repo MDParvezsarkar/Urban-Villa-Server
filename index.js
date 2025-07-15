@@ -312,6 +312,7 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
 
   const members = await usersCollection.find({ role: "member" }).toArray();
   let updatedCount = 0;
+  let announcementsMade = 0;
 
   for (const member of members) {
     const hasPaid = await paymentsCollection.findOne({
@@ -323,12 +324,11 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
       const newNoticeCount = (member.noticeCount || 0) + 1;
       const updateDoc = { $set: { noticeCount: newNoticeCount } };
 
-      // If 3rd notice → demote to user
       if (newNoticeCount >= 3) {
         updateDoc.$set.role = "user";
         updateDoc.$set.noticeCount = 0;
 
-        // ✅ Insert downgrade announcement
+        // ✅ Create announcement
         await announcementCollection.insertOne({
           title: "Membership Downgraded",
           description: `Due to non-payment for 3 consecutive months, ${
@@ -336,6 +336,8 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
           }'s membership has been downgraded.`,
           date: currentDate,
         });
+
+        announcementsMade++;
       }
 
       await usersCollection.updateOne({ email: member.email }, updateDoc);
@@ -343,8 +345,11 @@ app.patch("/notices/send", verifyFBToken, verifyAdmin, async (req, res) => {
     }
   }
 
-  res.send({ message: `${updatedCount} members checked and updated.` });
+  res.send({
+    message: `${updatedCount} members checked. ${announcementsMade} announcements made.`,
+  });
 });
+
 
 
 // ✅ START SERVER
